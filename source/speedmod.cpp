@@ -5,6 +5,7 @@
 // process. Unmodified clients follow the server's frame counter by themselves.
 #define _WIN32_WINNT 0x0A00
 #include <algorithm>
+#include <cmath>
 #include <windows.h>
 #include <windowsx.h>
 #include <psapi.h>
@@ -19,11 +20,11 @@
 struct Build {
 	uint32_t timestamp, image_size;
 	const wchar_t *name;
-	uint32_t game_speed, networking, network_server, pause_mode, frame_counter;
+	uint32_t game_speed, networking, network_server, network_dedicated, pause_mode, frame_counter;
 };
 static const Build BUILDS[] = {
-	{0x69d17088, 0x00f9c000, L"OpenTTD 15.3 (32-bit)", 0xd7b110, 0xdd0936, 0xdd0937, 0xe41d8b, 0xdd0940},
-	{0x69d170d0, 0x012e3000, L"OpenTTD 15.3 (64-bit)", 0xfe0078, 0x104ba43, 0x104ba5c, 0x111fab3, 0x104ba4c},
+	{0x69d17088, 0x00f9c000, L"OpenTTD 15.3 (32-bit)", 0xd7b110, 0xdd0936, 0xdd0937, 0xdd0951, 0xe41d8b, 0xdd0940},
+	{0x69d170d0, 0x012e3000, L"OpenTTD 15.3 (64-bit)", 0xfe0078, 0x104ba43, 0x104ba5c, 0x104ba5e, 0x111fab3, 0x104ba4c},
 };
 
 enum class State { NoGame, Unsupported, NoAccess, NotHosting, Client, Hosting };
@@ -45,7 +46,7 @@ struct Game {
 	void Close() { if (proc) CloseHandle(proc); *this = Game{}; }
 };
 
-static const int MIN_SPEED = 100, MAX_SPEED = 1000, STEP = 50;
+static const int MIN_SPEED = 100, MAX_SPEED = 5000; // Twice the default fast forward limit of the game.
 static const double NORMAL_TICKS = 1000.0 / 27.0;
 
 static Game _game;
@@ -53,6 +54,7 @@ static State _state = State::NoGame;
 static DWORD _only_pid = 0;
 static int _wanted = 100;
 static bool _paused = false;
+static bool _dedicated = false;
 static double _actual = 0;
 static uint32_t _last_frame = 0;
 static ULONGLONG _last_time = 0;
@@ -135,6 +137,10 @@ static void Update()
 	_game.Read(_game.build->pause_mode, pause);
 	_paused = pause != 0;
 
+	uint8_t dedicated = 0;
+	_game.Read(_game.build->network_dedicated, dedicated);
+	_dedicated = dedicated != 0;
+
 	uint32_t frame = 0;
 	ULONGLONG t = GetTickCount64();
 	_game.Read(_game.build->frame_counter, frame);
@@ -149,7 +155,8 @@ static void Update()
 static void SetWanted(int v)
 {
 	if (_state != State::Hosting) return;
-	v = std::max(MIN_SPEED, std::min(MAX_SPEED, (v + STEP / 2) / STEP * STEP));
+	int step = v < 1000 ? 50 : 100;
+	v = std::max(MIN_SPEED, std::min(MAX_SPEED, (v + step / 2) / step * step));
 	if (v == _wanted) return;
 	_wanted = v;
 	_last_time = 0;
@@ -160,7 +167,8 @@ static void SetWanted(int v)
 // ---------------------------------------------------------------- interface
 
 static const int W = 300, H = 146, TITLE = 16;
-static const int PRESETS[] = {100, 200, 400, 800};
+static const int PRESETS[] = {100, 200, 500, 1000, 2500, 5000};
+static const int NUM_PRESETS = sizeof PRESETS / sizeof *PRESETS;
 static const RECT CLOSE = {0, 0, 14, TITLE}, TRACK = {10, 64, 290, 78};
 static double _scale = 1;
 static HFONT _font;
@@ -169,7 +177,7 @@ static bool _drag = false;
 
 static int S(int v) { return (int)(v * _scale + 0.5); }
 static RECT SR(RECT r) { return {S(r.left), S(r.top), S(r.right), S(r.bottom)}; }
-static RECT PresetRect(int i) { return {10 + i * 71, 26, 77 + i * 71, 48}; }
+static RECT PresetRect(int i) { return {10 + i * 47, 26, 55 + i * 47, 48}; }
 
 static void Fill(HDC dc, RECT r, COLORREF c)
 {
@@ -238,7 +246,7 @@ static void Paint(HDC dc)
 	Text(dc, CLOSE, L"×", white, DT_CENTER);
 	Text(dc, {CLOSE.right, 0, W, TITLE}, L"Game speed", white, DT_CENTER, true);
 
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < NUM_PRESETS; i++) {
 		bool sel = on && _wanted == PRESETS[i];
 		Box(dc, PresetRect(i), sel, sel ? RGB(180, 180, 180) : face);
 		RECT r = PresetRect(i);
@@ -247,10 +255,10 @@ static void Paint(HDC dc)
 	}
 
 	Box(dc, {TRACK.left, 69, TRACK.right, 73}, true, title);
-	int x = TRACK.left + 5 + (TRACK.right - TRACK.left - 10) * (_wanted - MIN_SPEED) / (MAX_SPEED - MIN_SPEED);
+	int x = TRACK.left + 5 + (int)((TRACK.right - TRACK.left - 10) * std::sqrt((_wanted - MIN_SPEED) / (double)(MAX_SPEED - MIN_SPEED)) + 0.5);
 	Box(dc, {x - 5, TRACK.top, x + 5, TRACK.bottom}, _drag, face);
 	Text(dc, {10, 79, 60, 93}, L"1×", on ? black : grey, DT_LEFT);
-	Text(dc, {240, 79, 290, 93}, L"10×", on ? black : grey, DT_RIGHT);
+	Text(dc, {240, 79, 290, 93}, L"50×", on ? black : grey, DT_RIGHT);
 	if (on) Text(dc, {60, 79, 240, 93}, Times(_wanted / 100.0), white, DT_CENTER, true);
 
 	Box(dc, {6, 98, W - 6, H - 6}, true, title);
@@ -266,7 +274,8 @@ static void Paint(HDC dc)
 			a = std::wstring(L"Server: ") + _game.build->name;
 			if (_paused) { b = L"Game paused"; break; }
 			b = std::wstring(L"Actual speed: ") + (_actual > 0 ? Times((int)(_actual * 10 + 0.5) / 10.0) : L"...");
-			if (_actual > 0 && _actual < _wanted / 100.0 * 0.85) { b += L" (computer too slow)"; bc = RGB(252, 200, 80); }
+			if (_actual > 0 && _actual < _wanted / 100.0 * 0.85) { // A dedicated server on Windows waits up to 1 ms for keyboard input every tick.
+				b += _dedicated && _actual > 12 ? L" (dedicated server limit)" : L" (computer too slow)"; bc = RGB(252, 200, 80); }
 			break;
 	}
 	Text(dc, {12, 102, W - 10, 119}, a, white, DT_LEFT);
@@ -276,7 +285,9 @@ static void Paint(HDC dc)
 static void DragTo(int px)
 {
 	double x = px / _scale;
-	SetWanted((int)(MIN_SPEED + (x - TRACK.left - 5) * (MAX_SPEED - MIN_SPEED) / (TRACK.right - TRACK.left - 10)));
+	// Quadratic scale: finer control at low speeds.
+	double f = std::clamp((x - TRACK.left - 5) / (TRACK.right - TRACK.left - 10), 0.0, 1.0);
+	SetWanted((int)(MIN_SPEED + f * f * (MAX_SPEED - MIN_SPEED)));
 }
 
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -295,7 +306,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
 		case WM_LBUTTONDOWN: {
 			RECT r = SR(CLOSE);
 			if (PtInRect(&r, p)) { DestroyWindow(h); return 0; }
-			for (int i = 0; i < 4; i++) { r = SR(PresetRect(i)); if (PtInRect(&r, p)) SetWanted(PRESETS[i]); }
+			for (int i = 0; i < NUM_PRESETS; i++) { r = SR(PresetRect(i)); if (PtInRect(&r, p)) SetWanted(PRESETS[i]); }
 			r = SR(TRACK);
 			if (PtInRect(&r, p) && _state == State::Hosting) { _drag = true; SetCapture(h); DragTo(p.x); }
 			InvalidateRect(h, nullptr, FALSE);

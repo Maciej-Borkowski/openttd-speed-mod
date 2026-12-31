@@ -13,7 +13,10 @@ Needs 64-bit Windows 10 or 11.
 
 1. Start OpenTTD and host a multiplayer game.
 2. Run `OpenTTDSpeedMod.exe`.
-3. Pick 1x, 2x, 4x or 8x, or drag the slider (1x to 10x).
+3. Pick 1x, 2x, 5x, 10x, 25x or 50x, or drag the slider.
+
+The maximum, 50x, is twice the default fast forward limit of OpenTTD. The panel
+shows the speed that the game really reaches.
 
 Closing the window sets the speed back to 1x. Run OpenTTD in a window
 if the panel is hidden behind a full screen game.
@@ -27,7 +30,12 @@ if the panel is hidden behind a full screen game.
 - If the mod is killed instead of closed, the game keeps its last speed.
   Start the mod again and choose 1x.
 - If the game runs as administrator, the mod must too.
-- Slow computers or connections may not keep up. Start with 2x to 4x.
+- Slow computers or connections may not keep up. Start with 2x to 5x.
+- The server drops players who fall too many ticks behind, and at high speed
+  those ticks pass quickly. Raise the limit in the host's console:
+  `setting network.max_lag_time 5000`
+- A dedicated server on Windows stops at about 17x, because it waits for
+  keyboard input every tick. A server started from the game menu does not.
 - Other OpenTTD versions are detected and left untouched.
 
 ## Build
